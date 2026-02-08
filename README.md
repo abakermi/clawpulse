@@ -2,8 +2,7 @@
 
 > **Reliable cron scheduler for OpenClaw** - Fix broken scheduling and build truly proactive AI agents
 
-[![npm version](https://img.shields.io/npm/v/clawpulse.svg)](https://www.npmjs.com/package/clawpulse)
-[![npm downloads](https://img.shields.io/npm/dm/clawpulse.svg)](https://www.npmjs.com/package/clawpulse)
+[![npm version](https://img.shields.io/npm/v/clawpulse)](https://www.npmjs.com/package/clawpulse)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Node.js Version](https://img.shields.io/node/v/clawpulse.svg)](https://nodejs.org)
 
