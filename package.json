@@ -1,6 +1,6 @@
 {
   "name": "clawpulse",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Event-driven orchestrator for OpenClaw - fix broken cron and enable proactive AI agents",
   "keywords": [
     "openclaw",
