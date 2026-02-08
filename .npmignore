@@ -1,0 +1,34 @@
+# Source files
+src/
+tsconfig.json
+
+# Tests
+*.test.ts
+*.test.js
+tests/
+coverage/
+
+# Development
+node_modules/
+.git/
+.gitignore
+
+# Documentation (keep only essential)
+docs/
+_internal/
+
+
+# Build artifacts
+*.log
+*.tgz
+.DS_Store
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment
+.env
+.env.local

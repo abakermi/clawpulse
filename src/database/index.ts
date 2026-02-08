@@ -1,0 +1,293 @@
+/**
+ * ClawPulse Database Layer (SQLite)
+ */
+
+import Database from 'better-sqlite3';
+import { readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Job, JobRun } from '../types/index.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+export class JobDatabase {
+  private db: Database.Database;
+
+  constructor(databasePath: string) {
+    this.db = new Database(databasePath);
+    this.db.pragma('journal_mode = WAL'); // Better concurrency
+    this.db.pragma('foreign_keys = ON');
+    this.initialize();
+  }
+
+  private initialize(): void {
+    const schema = readFileSync(join(__dirname, 'schema.sql'), 'utf-8');
+    this.db.exec(schema);
+  }
+
+  // Job operations
+  createJob(job: Omit<Job, 'id' | 'createdAt' | 'updatedAt' | 'runCount' | 'failCount'>): Job {
+    const id = this.generateId();
+    const now = Date.now();
+
+    const newJob: Job = {
+      id,
+      ...job,
+      enabled: job.enabled ?? true,
+      createdAt: now,
+      updatedAt: now,
+      runCount: 0,
+      failCount: 0,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO jobs (
+        id, name, cron, message, channel, agent, session_id, to_number, deliver, reply_to, gateway_url,
+        enabled, created_at, updated_at, last_run_at,
+        next_run_at, run_count, fail_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      newJob.id,
+      newJob.name,
+      newJob.cron,
+      newJob.message,
+      newJob.channel || null,
+      newJob.agent || null,
+      newJob.sessionId || null,
+      newJob.to || null,
+      newJob.deliver ? 1 : 0,
+      newJob.replyTo || null,
+      newJob.gatewayUrl,
+      newJob.enabled ? 1 : 0,
+      newJob.createdAt,
+      newJob.updatedAt,
+      newJob.lastRunAt || null,
+      newJob.nextRunAt || null,
+      newJob.runCount,
+      newJob.failCount
+    );
+
+    return newJob;
+  }
+
+  getJob(id: string): Job | undefined {
+    const stmt = this.db.prepare('SELECT * FROM jobs WHERE id = ?');
+    const row = stmt.get(id) as any;
+    return row ? this.mapRowToJob(row) : undefined;
+  }
+
+  getAllJobs(): Job[] {
+    const stmt = this.db.prepare('SELECT * FROM jobs ORDER BY created_at DESC');
+    const rows = stmt.all() as any[];
+    return rows.map(row => this.mapRowToJob(row));
+  }
+
+  getEnabledJobs(): Job[] {
+    const stmt = this.db.prepare('SELECT * FROM jobs WHERE enabled = 1');
+    const rows = stmt.all() as any[];
+    return rows.map(row => this.mapRowToJob(row));
+  }
+
+  updateJob(id: string, updates: Partial<Job>): boolean {
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    if (updates.name !== undefined) {
+      fields.push('name = ?');
+      values.push(updates.name);
+    }
+    if (updates.cron !== undefined) {
+      fields.push('cron = ?');
+      values.push(updates.cron);
+    }
+    if (updates.message !== undefined) {
+      fields.push('message = ?');
+      values.push(updates.message);
+    }
+    if (updates.channel !== undefined) {
+      fields.push('channel = ?');
+      values.push(updates.channel);
+    }
+    if (updates.agent !== undefined) {
+      fields.push('agent = ?');
+      values.push(updates.agent);
+    }
+    if (updates.sessionId !== undefined) {
+      fields.push('session_id = ?');
+      values.push(updates.sessionId);
+    }
+    if (updates.to !== undefined) {
+      fields.push('to_number = ?');
+      values.push(updates.to);
+    }
+    if (updates.deliver !== undefined) {
+      fields.push('deliver = ?');
+      values.push(updates.deliver ? 1 : 0);
+    }
+    if (updates.replyTo !== undefined) {
+      fields.push('reply_to = ?');
+      values.push(updates.replyTo);
+    }
+    if (updates.gatewayUrl !== undefined) {
+      fields.push('gateway_url = ?');
+      values.push(updates.gatewayUrl);
+    }
+    if (updates.enabled !== undefined) {
+      fields.push('enabled = ?');
+      values.push(updates.enabled ? 1 : 0);
+    }
+    if (updates.lastRunAt !== undefined) {
+      fields.push('last_run_at = ?');
+      values.push(updates.lastRunAt);
+    }
+    if (updates.nextRunAt !== undefined) {
+      fields.push('next_run_at = ?');
+      values.push(updates.nextRunAt);
+    }
+    if (updates.runCount !== undefined) {
+      fields.push('run_count = ?');
+      values.push(updates.runCount);
+    }
+    if (updates.failCount !== undefined) {
+      fields.push('fail_count = ?');
+      values.push(updates.failCount);
+    }
+
+    if (fields.length === 0) return false;
+
+    fields.push('updated_at = ?');
+    values.push(Date.now());
+    values.push(id);
+
+    const stmt = this.db.prepare(`
+      UPDATE jobs SET ${fields.join(', ')} WHERE id = ?
+    `);
+
+    const result = stmt.run(...values);
+    return result.changes > 0;
+  }
+
+  deleteJob(id: string): boolean {
+    const stmt = this.db.prepare('DELETE FROM jobs WHERE id = ?');
+    const result = stmt.run(id);
+    return result.changes > 0;
+  }
+
+  // Job run operations
+  createJobRun(jobRun: Omit<JobRun, 'id'>): JobRun {
+    const id = this.generateId();
+    const newRun: JobRun = { id, ...jobRun };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO job_runs (id, job_id, started_at, finished_at, status, error)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      newRun.id,
+      newRun.jobId,
+      newRun.startedAt,
+      newRun.finishedAt || null,
+      newRun.status,
+      newRun.error || null
+    );
+
+    return newRun;
+  }
+
+  updateJobRun(id: string, updates: Partial<JobRun>): boolean {
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    if (updates.finishedAt !== undefined) {
+      fields.push('finished_at = ?');
+      values.push(updates.finishedAt);
+    }
+    if (updates.status !== undefined) {
+      fields.push('status = ?');
+      values.push(updates.status);
+    }
+    if (updates.error !== undefined) {
+      fields.push('error = ?');
+      values.push(updates.error);
+    }
+
+    if (fields.length === 0) return false;
+
+    values.push(id);
+
+    const stmt = this.db.prepare(`
+      UPDATE job_runs SET ${fields.join(', ')} WHERE id = ?
+    `);
+
+    const result = stmt.run(...values);
+    return result.changes > 0;
+  }
+
+  getJobRuns(jobId: string, limit = 50): JobRun[] {
+    const stmt = this.db.prepare(`
+      SELECT * FROM job_runs
+      WHERE job_id = ?
+      ORDER BY started_at DESC
+      LIMIT ?
+    `);
+    const rows = stmt.all(jobId, limit) as any[];
+    return rows.map(row => this.mapRowToJobRun(row));
+  }
+
+  getRecentRuns(limit = 50): JobRun[] {
+    const stmt = this.db.prepare(`
+      SELECT * FROM job_runs
+      ORDER BY started_at DESC
+      LIMIT ?
+    `);
+    const rows = stmt.all(limit) as any[];
+    return rows.map(row => this.mapRowToJobRun(row));
+  }
+
+  // Helper methods
+  private mapRowToJob(row: any): Job {
+    return {
+      id: row.id,
+      name: row.name,
+      cron: row.cron,
+      message: row.message,
+      channel: row.channel || undefined,
+      agent: row.agent || undefined,
+      sessionId: row.session_id || undefined,
+      to: row.to_number || undefined,
+      deliver: Boolean(row.deliver),
+      replyTo: row.reply_to || undefined,
+      gatewayUrl: row.gateway_url,
+      enabled: Boolean(row.enabled),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      lastRunAt: row.last_run_at || undefined,
+      nextRunAt: row.next_run_at || undefined,
+      runCount: row.run_count,
+      failCount: row.fail_count,
+    };
+  }
+
+  private mapRowToJobRun(row: any): JobRun {
+    return {
+      id: row.id,
+      jobId: row.job_id,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at || undefined,
+      status: row.status,
+      error: row.error || undefined,
+    };
+  }
+
+  private generateId(): string {
+    return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
