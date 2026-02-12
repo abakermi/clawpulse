@@ -849,4 +849,192 @@ webhook
     }
   });
 
+// GitHub commands
+const github = program.command('github').description('Manage GitHub integrations');
+
+github
+  .command('subscribe <repo>')
+  .description('Subscribe to GitHub repository events (e.g., owner/repo)')
+  .requiredOption('--events <events>', 'Comma-separated event types (e.g., "issues.opened,pull_request.merged")')
+  .requiredOption('--message <text>', 'Message template with variables like ${title}, ${user.login}, ${url}')
+  .option('--name <name>', 'Job name')
+  .option('--agent <id>', 'Agent ID (default: "main")')
+  .option('--channel <channel>', 'Target channel (optional)')
+  .option('--deliver', 'Deliver agent response back to the channel', false)
+  .option('--reply-to <target>', 'Delivery target (e.g., Telegram chat ID)')
+  .option('--gateway <url>', 'Gateway URL', defaultGatewayUrl)
+  .action((repo, options) => {
+    try {
+      // Validate repo format (owner/repo)
+      if (!repo.includes('/')) {
+        console.error(chalk.red('❌ Repository must be in format: owner/repo'));
+        process.exit(1);
+      }
+
+      // Parse events
+      const events = options.events.split(',').map((e: string) => e.trim());
+
+      const engine = getScheduler();
+
+      // Create job first
+      const jobName = options.name || `GitHub: ${repo}`;
+      const job = engine.addJob({
+        name: jobName,
+        cron: '* * * * *', // Placeholder (not used for GitHub events)
+        message: options.message,
+        channel: options.channel,
+        agent: options.agent || 'main',
+        deliver: options.deliver,
+        replyTo: options.replyTo,
+        gatewayUrl: options.gateway,
+        enabled: false, // Disable cron scheduling for GitHub jobs
+      });
+
+      // Create GitHub subscription
+      const subscription = engine.createGitHubSubscription({
+        jobId: job.id,
+        repoFullName: repo,
+        events,
+        enabled: true,
+      });
+
+      console.log(chalk.green('✅ GitHub subscription created\n'));
+      console.log(chalk.bold('Subscription Details:'));
+      console.log(chalk.gray(`  ID:         ${subscription.id}`));
+      console.log(chalk.gray(`  Repository: ${repo}`));
+      console.log(chalk.gray(`  Events:     ${events.join(', ')}`));
+      console.log(chalk.gray(`  Job:        ${job.name} (${job.id})`));
+      console.log();
+      console.log(chalk.yellow('📡 GitHub Webhook URL:'));
+      console.log(chalk.cyan('  http://localhost:8080/github'));
+      console.log();
+      console.log(chalk.gray('Configure this URL in your GitHub repository settings:'));
+      console.log(chalk.gray(`  https://github.com/${repo}/settings/hooks/new`));
+      console.log(chalk.gray('  - Payload URL: http://localhost:8080/github'));
+      console.log(chalk.gray('  - Content type: application/json'));
+      console.log(chalk.gray(`  - Events: ${events.join(', ')}`));
+      console.log();
+      console.log(chalk.gray('💡 Message variables available:'));
+      console.log(chalk.gray('  ${title}, ${number}, ${url}, ${user.login}, ${repo.name}'));
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to create subscription:'), error);
+      process.exit(1);
+    }
+  });
+
+github
+  .command('list')
+  .description('List all GitHub subscriptions')
+  .action(() => {
+    try {
+      const engine = getScheduler();
+      const subscriptions = engine.getAllGitHubSubscriptions();
+
+      if (subscriptions.length === 0) {
+        console.log(chalk.yellow('No GitHub subscriptions configured'));
+        engine.close();
+        process.exit(0);
+      }
+
+      console.log(chalk.blue(`\n🐙 GitHub Subscriptions (${subscriptions.length})\n`));
+
+      for (const sub of subscriptions) {
+        const job = engine.getJob(sub.jobId);
+        const statusIcon = sub.enabled ? chalk.green('●') : chalk.gray('○');
+        const lastTriggered = sub.lastTriggeredAt
+          ? new Date(sub.lastTriggeredAt).toLocaleString()
+          : 'Never';
+
+        console.log(`${statusIcon} ${chalk.bold(sub.repoFullName)}`);
+        console.log(chalk.gray(`  ID:        ${sub.id}`));
+        console.log(chalk.gray(`  Job:       ${job?.name || 'Unknown'} (${sub.jobId})`));
+        console.log(chalk.gray(`  Events:    ${sub.events.join(', ')}`));
+        console.log(chalk.gray(`  Triggers:  ${sub.triggerCount}`));
+        console.log(chalk.gray(`  Last:      ${lastTriggered}`));
+        console.log();
+      }
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to list subscriptions:'), error);
+      process.exit(1);
+    }
+  });
+
+github
+  .command('unsubscribe <subscription-id>')
+  .description('Remove a GitHub subscription')
+  .action((subscriptionId) => {
+    try {
+      const engine = getScheduler();
+
+      const subscription = engine.getGitHubSubscription(subscriptionId);
+      if (!subscription) {
+        console.error(chalk.red(`❌ Subscription not found: ${subscriptionId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      const deleted = engine.deleteGitHubSubscription(subscriptionId);
+      if (deleted) {
+        console.log(chalk.green(`✅ Unsubscribed from: ${subscription.repoFullName}`));
+      } else {
+        console.error(chalk.red(`❌ Failed to remove subscription`));
+        process.exit(1);
+      }
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to remove subscription:'), error);
+      process.exit(1);
+    }
+  });
+
+github
+  .command('test <subscription-id>')
+  .description('Test a GitHub subscription with sample payload')
+  .action((subscriptionId) => {
+    try {
+      const engine = getScheduler();
+
+      const subscription = engine.getGitHubSubscription(subscriptionId);
+      if (!subscription) {
+        console.error(chalk.red(`❌ Subscription not found: ${subscriptionId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      const job = engine.getJob(subscription.jobId);
+
+      console.log(chalk.blue('🧪 Testing GitHub subscription...\n'));
+      console.log(chalk.gray(`Repository: ${subscription.repoFullName}`));
+      console.log(chalk.gray(`Events:     ${subscription.events.join(', ')}`));
+      console.log(chalk.gray(`Job:        ${job?.name || 'Unknown'}`));
+      console.log();
+      console.log(chalk.yellow('📡 GitHub Webhook URL:'));
+      console.log(chalk.cyan('  http://localhost:8080/github'));
+      console.log();
+      console.log(chalk.gray('Configure this URL in GitHub:'));
+      console.log(chalk.cyan(`  https://github.com/${subscription.repoFullName}/settings/hooks/new`));
+      console.log();
+      console.log(chalk.gray('Example curl command (simulate GitHub webhook):'));
+      console.log(chalk.cyan('  curl -X POST http://localhost:8080/github \\'));
+      console.log(chalk.cyan('    -H "Content-Type: application/json" \\'));
+      console.log(chalk.cyan('    -H "X-GitHub-Event: issues" \\'));
+      console.log(chalk.cyan('    -d \'{"action":"opened","issue":{"number":1,"title":"Test Issue","html_url":"https://github.com/test/repo/issues/1"},"repository":{"name":"repo","full_name":"' + subscription.repoFullName + '","html_url":"https://github.com/' + subscription.repoFullName + '"},"sender":{"login":"testuser","html_url":"https://github.com/testuser"}}\''));
+      console.log();
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to test subscription:'), error);
+      process.exit(1);
+    }
+  });
+
 program.parse();
