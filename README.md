@@ -18,12 +18,14 @@ OpenClaw's built-in cron scheduler has critical issues (10+ bugs in the past mon
 
 ## The Solution
 
-ClawPulse is a lightweight, reliable scheduler that integrates seamlessly with OpenClaw:
+ClawPulse is a lightweight, reliable event orchestrator that integrates seamlessly with OpenClaw:
 
 - ✅ **Rock-solid scheduling** - Uses battle-tested Croner library
+- 🌐 **HTTP webhooks** - Trigger jobs via external services (GitHub, CI/CD, custom apps)
 - 📱 **Multi-channel delivery** - WhatsApp, Telegram, Slack, Discord, etc.
 - 🎯 **Agent targeting** - Route to specific agents or sessions
 - 📊 **Execution history** - Track what fired, when, and results
+- 🔒 **Security** - HMAC signature validation for webhooks
 - 🔧 **Simple CLI** - Add jobs in seconds
 - 💾 **SQLite persistence** - Jobs survive restarts
 
@@ -65,10 +67,16 @@ clawpulse add \
 ### 4. Start the scheduler
 
 ```bash
+# Start scheduler + webhook server (default: localhost:8080)
 clawpulse daemon
+
+# Custom port and host
+clawpulse daemon --port 3000 --host 0.0.0.0
 ```
 
 ## CLI Commands
+
+### Job Management
 
 ```bash
 # Add a scheduled job
@@ -95,6 +103,25 @@ clawpulse remove <job-id>
 
 # Manually trigger a job
 clawpulse trigger <job-id>
+```
+
+### Webhook Management
+
+```bash
+# Create a webhook for a job
+clawpulse webhook create <job-id> --name "My Webhook" --secret "optional-secret"
+
+# List all webhooks
+clawpulse webhook list
+
+# View webhook request logs
+clawpulse webhook logs <webhook-id> --limit 20
+
+# Test webhook (shows curl command)
+clawpulse webhook test <webhook-id> --payload '{"event":"test"}'
+
+# Remove a webhook
+clawpulse webhook remove <webhook-id>
 ```
 
 ## Options
@@ -182,7 +209,52 @@ clawpulse add \
   # Note: No --deliver flag - responses only in logs
 ```
 
+## HTTP Webhooks
+
+Trigger jobs via HTTP POST requests from external services (GitHub, custom apps, etc.):
+
+### Create a Webhook
+
+```bash
+# Create webhook for a job
+clawpulse webhook create <job-id> --name "GitHub Webhook" --secret "my-secret-key"
+
+# Output shows webhook URL:
+# http://localhost:8080/webhook/abc123-xyz789
+```
+
+### Trigger via HTTP
+
+```bash
+# Without signature (no secret)
+curl -X POST http://localhost:8080/webhook/abc123-xyz789 \
+  -H "Content-Type: application/json" \
+  -d '{"event":"deployment","status":"success"}'
+
+# With HMAC signature (if secret is set)
+curl -X POST http://localhost:8080/webhook/abc123-xyz789 \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Signature: sha256=<hmac-sha256-signature>" \
+  -d '{"event":"deployment","status":"success"}'
+```
+
+### Security
+
+- **Optional HMAC-SHA256 signatures** - Validate requests with `--secret` flag
+- **Enable/disable webhooks** - Control access without deleting
+- **Request logging** - Track all webhook requests and responses
+- **Rate limiting** - Prevent abuse
+
+### Use Cases
+
+- **CI/CD pipelines** - Notify on deployments
+- **GitHub webhooks** - Alert on issues, PRs, releases
+- **Custom integrations** - Connect any HTTP-capable service
+- **Monitoring alerts** - Receive notifications from uptime monitors
+
 ## How It Works
+
+### Time-Based Triggers (Cron)
 
 ```
 ┌──────────────┐       ┌──────────────┐       ┌──────────────┐
@@ -195,7 +267,20 @@ clawpulse add \
   Job History            Gateway Auth            Slack, etc.
 ```
 
-1. **ClawPulse** stores jobs in SQLite and triggers them on schedule
+### Event-Based Triggers (Webhooks)
+
+```
+┌──────────────┐       ┌──────────────┐       ┌──────────────┐
+│   External   │       │  ClawPulse   │       │   OpenClaw   │
+│   Service    │──────▶│   Webhook    │──────▶│   CLI Agent  │
+└──────────────┘       └──────────────┘       └──────────────┘
+       │                       │                       │
+  GitHub/API          HTTP Server            Process Message
+  POST Request        Validate Sig           Trigger Job
+  JSON Payload        Log Request            Send Response
+```
+
+1. **ClawPulse** stores jobs in SQLite and triggers them on schedule or via webhook
 2. **OpenClaw CLI** receives the message and sends it to your agent
 3. **Channels** (optional) deliver the agent's response to WhatsApp/Telegram/etc.
 
@@ -286,13 +371,21 @@ clawpulse init
 - [x] Execution history
 - [x] Input validation with helpful error messages
 - [x] Unit tests (68.5% coverage, 39/39 passing)
+- [x] HTTP webhook receiver with HMAC signature validation
+- [x] Webhook management CLI commands
+- [x] Request logging and history
+
+### 📋 Phase 2: Event Integration (Next)
+- [ ] GitHub event integration (issues, PRs, stars, releases)
+- [ ] RSS feed monitoring
+- [ ] Event chains (when A completes, trigger B)
+- [ ] Conditional workflows
 
 ### 📋 Phase 3: Advanced Features (Future)
-- [ ] HTTP webhook receiver
-- [ ] GitHub event integration
-- [ ] Event chains (when A completes, trigger B)
-- [ ] Web dashboard (basic UI)
-- [ ] PostgreSQL support
+- [ ] Web dashboard (Next.js UI)
+- [ ] PostgreSQL support for cloud deployment
+- [ ] Event marketplace
+- [ ] Visual workflow builder
 
 ## Contributing
 
