@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Job, JobRun, Webhook, WebhookLog } from '../types/index.js';
+import type { Job, JobRun, Webhook, WebhookLog, GitHubSubscription } from '../types/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -445,6 +445,124 @@ export class JobDatabase {
       status: row.status,
       error: row.error || undefined,
       triggeredAt: row.triggered_at,
+    };
+  }
+
+  // GitHub subscription operations
+  createGitHubSubscription(
+    subscription: Omit<GitHubSubscription, 'id' | 'createdAt' | 'triggerCount'>
+  ): GitHubSubscription {
+    const id = this.generateId();
+    const now = Date.now();
+
+    const newSubscription: GitHubSubscription = {
+      id,
+      ...subscription,
+      enabled: subscription.enabled ?? true,
+      createdAt: now,
+      triggerCount: 0,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO github_subscriptions (
+        id, job_id, repo_full_name, events, webhook_id, enabled,
+        created_at, last_triggered_at, trigger_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      newSubscription.id,
+      newSubscription.jobId,
+      newSubscription.repoFullName,
+      JSON.stringify(newSubscription.events),
+      newSubscription.webhookId || null,
+      newSubscription.enabled ? 1 : 0,
+      newSubscription.createdAt,
+      newSubscription.lastTriggeredAt || null,
+      newSubscription.triggerCount
+    );
+
+    return newSubscription;
+  }
+
+  getGitHubSubscription(id: string): GitHubSubscription | undefined {
+    const stmt = this.db.prepare('SELECT * FROM github_subscriptions WHERE id = ?');
+    const row = stmt.get(id) as any;
+    return row ? this.mapRowToGitHubSubscription(row) : undefined;
+  }
+
+  getAllGitHubSubscriptions(): GitHubSubscription[] {
+    const stmt = this.db.prepare('SELECT * FROM github_subscriptions ORDER BY created_at DESC');
+    const rows = stmt.all() as any[];
+    return rows.map(row => this.mapRowToGitHubSubscription(row));
+  }
+
+  getGitHubSubscriptionsByRepo(repoFullName: string): GitHubSubscription[] {
+    const stmt = this.db.prepare('SELECT * FROM github_subscriptions WHERE repo_full_name = ? AND enabled = 1');
+    const rows = stmt.all(repoFullName) as any[];
+    return rows.map(row => this.mapRowToGitHubSubscription(row));
+  }
+
+  getGitHubSubscriptionsByJob(jobId: string): GitHubSubscription[] {
+    const stmt = this.db.prepare('SELECT * FROM github_subscriptions WHERE job_id = ?');
+    const rows = stmt.all(jobId) as any[];
+    return rows.map(row => this.mapRowToGitHubSubscription(row));
+  }
+
+  updateGitHubSubscription(id: string, updates: Partial<GitHubSubscription>): boolean {
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    if (updates.events !== undefined) {
+      fields.push('events = ?');
+      values.push(JSON.stringify(updates.events));
+    }
+    if (updates.enabled !== undefined) {
+      fields.push('enabled = ?');
+      values.push(updates.enabled ? 1 : 0);
+    }
+    if (updates.webhookId !== undefined) {
+      fields.push('webhook_id = ?');
+      values.push(updates.webhookId);
+    }
+    if (updates.lastTriggeredAt !== undefined) {
+      fields.push('last_triggered_at = ?');
+      values.push(updates.lastTriggeredAt);
+    }
+    if (updates.triggerCount !== undefined) {
+      fields.push('trigger_count = ?');
+      values.push(updates.triggerCount);
+    }
+
+    if (fields.length === 0) return false;
+
+    values.push(id);
+
+    const stmt = this.db.prepare(`
+      UPDATE github_subscriptions SET ${fields.join(', ')} WHERE id = ?
+    `);
+
+    const result = stmt.run(...values);
+    return result.changes > 0;
+  }
+
+  deleteGitHubSubscription(id: string): boolean {
+    const stmt = this.db.prepare('DELETE FROM github_subscriptions WHERE id = ?');
+    const result = stmt.run(id);
+    return result.changes > 0;
+  }
+
+  private mapRowToGitHubSubscription(row: any): GitHubSubscription {
+    return {
+      id: row.id,
+      jobId: row.job_id,
+      repoFullName: row.repo_full_name,
+      events: JSON.parse(row.events),
+      webhookId: row.webhook_id || undefined,
+      enabled: Boolean(row.enabled),
+      createdAt: row.created_at,
+      lastTriggeredAt: row.last_triggered_at || undefined,
+      triggerCount: row.trigger_count,
     };
   }
 

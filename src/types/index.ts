@@ -90,3 +90,15 @@ export interface WebhookRequest {
   headers: Record<string, string>;
   signature?: string;
 }
+
+export interface GitHubSubscription {
+  id: string;
+  jobId: string;
+  repoFullName: string;
+  events: string[]; // Array of event types like ["issues.opened", "pull_request.merged"]
+  webhookId?: string; // GitHub webhook ID (for future GitHub API integration)
+  enabled: boolean;
+  createdAt: number;
+  lastTriggeredAt?: number;
+  triggerCount: number;
+}
