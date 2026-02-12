@@ -5,7 +5,7 @@
  */
 
 import { Cron } from 'croner';
-import type { Job, JobRun, SchedulerConfig, SchedulerStats, Webhook, WebhookLog } from '../types/index.js';
+import type { Job, JobRun, SchedulerConfig, SchedulerStats, Webhook, WebhookLog, GitHubSubscription } from '../types/index.js';
 import { JobDatabase } from '../database/index.js';
 import { GatewayClient } from '../gateway/client.js';
 
@@ -226,7 +226,7 @@ export class SchedulerEngine {
   /**
    * Execute a job
    */
-  private async executeJob(job: Job): Promise<void> {
+  private async executeJob(job: Job, customMessage?: string): Promise<void> {
     console.log(`▶️ Executing job: ${job.name} (${job.id})`);
 
     const startedAt = Date.now();
@@ -239,9 +239,9 @@ export class SchedulerEngine {
     });
 
     try {
-      // Send message to OpenClaw Gateway
+      // Send message to OpenClaw Gateway (use custom message if provided)
       await this.gateway.sendMessage({
-        message: job.message,
+        message: customMessage || job.message,
         channel: job.channel,
         agent: job.agent,
         sessionId: job.sessionId,
@@ -304,14 +304,16 @@ export class SchedulerEngine {
 
   /**
    * Manually trigger a job (run now)
+   * @param jobId - The job ID to trigger
+   * @param customMessage - Optional custom message to use instead of job's default message
    */
-  async triggerJob(jobId: string): Promise<void> {
+  async triggerJob(jobId: string, customMessage?: string): Promise<void> {
     const job = this.db.getJob(jobId);
     if (!job) {
       throw new Error(`Job not found: ${jobId}`);
     }
 
-    await this.executeJob(job);
+    await this.executeJob(job, customMessage);
   }
 
   /**
@@ -374,6 +376,31 @@ export class SchedulerEngine {
 
   getWebhookLogs(webhookId: string, limit = 50): WebhookLog[] {
     return this.db.getWebhookLogs(webhookId, limit);
+  }
+
+  /**
+   * GitHub subscription operations (delegate to database)
+   */
+  createGitHubSubscription(
+    subscription: Omit<GitHubSubscription, 'id' | 'createdAt' | 'triggerCount'>
+  ): GitHubSubscription {
+    return this.db.createGitHubSubscription(subscription);
+  }
+
+  getGitHubSubscription(id: string): GitHubSubscription | undefined {
+    return this.db.getGitHubSubscription(id);
+  }
+
+  getAllGitHubSubscriptions(): GitHubSubscription[] {
+    return this.db.getAllGitHubSubscriptions();
+  }
+
+  getGitHubSubscriptionsByRepo(repoFullName: string): GitHubSubscription[] {
+    return this.db.getGitHubSubscriptionsByRepo(repoFullName);
+  }
+
+  deleteGitHubSubscription(id: string): boolean {
+    return this.db.deleteGitHubSubscription(id);
   }
 
   /**
