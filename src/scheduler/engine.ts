@@ -5,7 +5,7 @@
  */
 
 import { Cron } from 'croner';
-import type { Job, JobRun, SchedulerConfig, SchedulerStats } from '../types/index.js';
+import type { Job, JobRun, SchedulerConfig, SchedulerStats, Webhook, WebhookLog } from '../types/index.js';
 import { JobDatabase } from '../database/index.js';
 import { GatewayClient } from '../gateway/client.js';
 
@@ -15,7 +15,7 @@ interface ScheduledJob {
 }
 
 export class SchedulerEngine {
-  private db: JobDatabase;
+  public db: JobDatabase; // Public for webhook server access
   private gateway: GatewayClient;
   private scheduledJobs: Map<string, ScheduledJob> = new Map();
   private config: SchedulerConfig;
@@ -351,6 +351,29 @@ export class SchedulerEngine {
       console.log(`⏸️ Job disabled: ${jobId}`);
     }
     return updated;
+  }
+
+  /**
+   * Webhook operations (delegate to database)
+   */
+  createWebhook(webhook: Omit<Webhook, 'id' | 'createdAt' | 'triggerCount'>): Webhook {
+    return this.db.createWebhook(webhook);
+  }
+
+  getWebhook(id: string): Webhook | undefined {
+    return this.db.getWebhook(id);
+  }
+
+  getAllWebhooks(): Webhook[] {
+    return this.db.getAllWebhooks();
+  }
+
+  deleteWebhook(id: string): boolean {
+    return this.db.deleteWebhook(id);
+  }
+
+  getWebhookLogs(webhookId: string, limit = 50): WebhookLog[] {
+    return this.db.getWebhookLogs(webhookId, limit);
   }
 
   /**

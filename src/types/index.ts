@@ -62,3 +62,31 @@ export interface SchedulerStats {
 }
 
 export type JobStatus = 'enabled' | 'disabled' | 'running';
+
+export interface Webhook {
+  id: string;
+  jobId: string;
+  name: string;
+  urlPath: string;
+  secret?: string;
+  enabled: boolean;
+  createdAt: number;
+  lastTriggeredAt?: number;
+  triggerCount: number;
+}
+
+export interface WebhookLog {
+  id: string;
+  webhookId: string;
+  payload?: string;
+  headers?: string;
+  status: 'success' | 'failed';
+  error?: string;
+  triggeredAt: number;
+}
+
+export interface WebhookRequest {
+  payload: any;
+  headers: Record<string, string>;
+  signature?: string;
+}
