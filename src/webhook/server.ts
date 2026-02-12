@@ -7,6 +7,8 @@ import { serve } from '@hono/node-server';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { JobDatabase } from '../database/index.js';
 import type { SchedulerEngine } from '../scheduler/engine.js';
+import { GitHubWebhookParser } from '../integrations/github.js';
+import { TemplateEngine } from '../integrations/template.js';
 
 export interface WebhookServerConfig {
   port: number;
@@ -132,6 +134,104 @@ export class WebhookServer {
 
       const logs = this.db.getWebhookLogs(id, limit);
       return c.json({ logs });
+    });
+
+    // GitHub webhook endpoint
+    this.app.post('/github', async (c) => {
+      try {
+        const eventType = c.req.header('x-github-event');
+        const deliveryId = c.req.header('x-github-delivery');
+
+        if (!eventType) {
+          return c.json({ error: 'Missing X-GitHub-Event header' }, 400);
+        }
+
+        // Get payload
+        const payload = await c.req.json();
+        // Note: GitHub signature validation (X-Hub-Signature-256) can be added in future
+
+        // Parse GitHub event
+        const eventData = GitHubWebhookParser.parsePayload(eventType, payload);
+        const repoFullName = eventData.repository.fullName;
+
+        if (!repoFullName) {
+          return c.json({ error: 'Could not determine repository' }, 400);
+        }
+
+        // Find matching subscriptions for this repository
+        const subscriptions = this.db.getGitHubSubscriptionsByRepo(repoFullName);
+
+        if (subscriptions.length === 0) {
+          console.log(`No subscriptions found for ${repoFullName}`);
+          return c.json({
+            message: 'No subscriptions for this repository',
+            repository: repoFullName,
+          });
+        }
+
+        const triggeredJobs: string[] = [];
+        const errors: string[] = [];
+
+        // Check each subscription
+        for (const subscription of subscriptions) {
+          // Check if event matches subscription
+          const matches = GitHubWebhookParser.matchesSubscription(
+            eventType,
+            payload.action,
+            subscription.events
+          );
+
+          if (!matches) {
+            continue;
+          }
+
+          // Get the job
+          const job = this.db.getJob(subscription.jobId);
+          if (!job) {
+            errors.push(`Job not found: ${subscription.jobId}`);
+            continue;
+          }
+
+          if (!job.enabled) {
+            errors.push(`Job disabled: ${job.name}`);
+            continue;
+          }
+
+          try {
+            // Replace template variables in the job message
+            const message = TemplateEngine.replaceGitHubVariables(job.message, eventData);
+
+            // Trigger the job with the templated message
+            await this.scheduler.triggerJob(job.id, message);
+
+            // Update subscription stats
+            this.db.updateGitHubSubscription(subscription.id, {
+              lastTriggeredAt: Date.now(),
+              triggerCount: subscription.triggerCount + 1,
+            });
+
+            triggeredJobs.push(job.id);
+          } catch (error) {
+            errors.push(`Failed to trigger job ${job.name}: ${(error as Error).message}`);
+          }
+        }
+
+        return c.json({
+          success: true,
+          event: eventType,
+          action: payload.action,
+          repository: repoFullName,
+          triggeredJobs,
+          errors: errors.length > 0 ? errors : undefined,
+          deliveryId,
+        });
+      } catch (error) {
+        console.error('GitHub webhook error:', error);
+        return c.json(
+          { error: 'Internal server error', message: (error as Error).message },
+          500
+        );
+      }
     });
 
     // 404 handler
