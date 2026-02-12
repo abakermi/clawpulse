@@ -21,7 +21,9 @@ OpenClaw's built-in cron scheduler has critical issues (10+ bugs in the past mon
 ClawPulse is a lightweight, reliable event orchestrator that integrates seamlessly with OpenClaw:
 
 - ✅ **Rock-solid scheduling** - Uses battle-tested Croner library
-- 🌐 **HTTP webhooks** - Trigger jobs via external services (GitHub, CI/CD, custom apps)
+- 🐙 **GitHub integration** - Get notified on issues, PRs, releases, stars, and more
+- 🌐 **HTTP webhooks** - Trigger jobs via external services (CI/CD, custom apps)
+- 🎨 **Message templates** - Dynamic variables like ${title}, ${user.login}, ${url}
 - 📱 **Multi-channel delivery** - WhatsApp, Telegram, Slack, Discord, etc.
 - 🎯 **Agent targeting** - Route to specific agents or sessions
 - 📊 **Execution history** - Track what fired, when, and results
@@ -122,6 +124,24 @@ clawpulse webhook test <webhook-id> --payload '{"event":"test"}'
 
 # Remove a webhook
 clawpulse webhook remove <webhook-id>
+```
+
+### GitHub Management
+
+```bash
+# Subscribe to GitHub repository events
+clawpulse github subscribe owner/repo \
+  --events "issues.opened,pull_request.merged" \
+  --message "🚀 ${user.login} ${event.action} ${title} - ${url}"
+
+# List all GitHub subscriptions
+clawpulse github list
+
+# Unsubscribe from repository
+clawpulse github unsubscribe <subscription-id>
+
+# Test subscription (shows webhook setup)
+clawpulse github test <subscription-id>
 ```
 
 ## Options
@@ -252,6 +272,118 @@ curl -X POST http://localhost:8080/webhook/abc123-xyz789 \
 - **Custom integrations** - Connect any HTTP-capable service
 - **Monitoring alerts** - Receive notifications from uptime monitors
 
+## GitHub Integration
+
+Get notified in your favorite channels when events happen on your GitHub repositories.
+
+### Subscribe to Repository
+
+```bash
+clawpulse github subscribe microsoft/vscode \
+  --events "issues.opened,pull_request.merged,release.published" \
+  --message "📢 ${user.login} ${event.action}: ${title} - ${url}" \
+  --agent main \
+  --channel telegram \
+  --deliver \
+  --reply-to YOUR_CHAT_ID
+```
+
+### Supported Events
+
+- **Issues**: `issues.opened`, `issues.closed`, `issues.reopened`
+- **Pull Requests**: `pull_request.opened`, `pull_request.closed`, `pull_request.merged`
+- **Releases**: `release.published`, `release.created`
+- **Stars**: `star.created` (repository starred)
+- **Forks**: `fork` (repository forked)
+- **Push**: `push` (commits pushed to branches)
+
+### Message Template Variables
+
+Use variables in your message templates to include dynamic data:
+
+```bash
+# Issue variables
+${title}              # Issue title
+${number}             # Issue number
+${url}                # Issue URL
+${issue.state}        # open/closed
+${issue.body}         # Issue description
+
+# Pull Request variables
+${pr.title}           # PR title
+${pr.number}          # PR number
+${pr.url}             # PR URL
+${pr.merged}          # true/false
+${pr.state}           # open/closed
+
+# Release variables
+${release.name}       # Release name
+${release.tag_name}   # Version tag
+${release.url}        # Release URL
+
+# Common variables
+${user.login}         # GitHub username
+${repo.name}          # Repository name
+${repo.full_name}     # owner/repo
+${event.type}         # Event type
+${event.action}       # Event action
+```
+
+### Setup GitHub Webhook
+
+After subscribing, configure the webhook in your GitHub repository:
+
+1. Go to `https://github.com/owner/repo/settings/hooks/new`
+2. Set **Payload URL**: `http://your-server:8080/github`
+3. Set **Content type**: `application/json`
+4. Select events you subscribed to
+5. Click "Add webhook"
+
+For local development, use tools like [ngrok](https://ngrok.com/) to expose your local server.
+
+### Examples
+
+#### Issue Notifications
+```bash
+clawpulse github subscribe your/repo \
+  --events "issues.opened" \
+  --message "🐛 New issue #${number}: ${title} by @${user.login}" \
+  --agent main \
+  --channel slack \
+  --deliver \
+  --reply-to "#bugs"
+```
+
+#### Pull Request Alerts
+```bash
+clawpulse github subscribe your/repo \
+  --events "pull_request.opened,pull_request.merged" \
+  --message "🔀 ${user.login} ${event.action} PR #${pr.number}: ${pr.title} - ${pr.url}" \
+  --agent main \
+  --channel telegram \
+  --deliver
+```
+
+#### Release Notifications
+```bash
+clawpulse github subscribe microsoft/vscode \
+  --events "release.published" \
+  --message "🚀 New VSCode release: ${release.name} (${release.tag_name}) - ${release.url}" \
+  --agent main \
+  --channel whatsapp \
+  --deliver
+```
+
+#### Star Notifications
+```bash
+clawpulse github subscribe your/repo \
+  --events "star.created" \
+  --message "⭐ ${user.login} starred ${repo.full_name}!" \
+  --agent main \
+  --channel discord \
+  --deliver
+```
+
 ## How It Works
 
 ### Time-Based Triggers (Cron)
@@ -370,16 +502,18 @@ clawpulse init
 - [x] Job management (add/list/remove/update/enable/disable/logs)
 - [x] Execution history
 - [x] Input validation with helpful error messages
-- [x] Unit tests (68.5% coverage, 39/39 passing)
+- [x] Unit tests (83 tests passing)
 - [x] HTTP webhook receiver with HMAC signature validation
 - [x] Webhook management CLI commands
 - [x] Request logging and history
+- [x] GitHub event integration (issues, PRs, stars, releases, push, fork)
+- [x] Message template engine with dynamic variables
 
-### 📋 Phase 2: Event Integration (Next)
-- [ ] GitHub event integration (issues, PRs, stars, releases)
+### 📋 Phase 2: Event Integration (In Progress)
 - [ ] RSS feed monitoring
 - [ ] Event chains (when A completes, trigger B)
 - [ ] Conditional workflows
+- [ ] Custom webhook triggers
 
 ### 📋 Phase 3: Advanced Features (Future)
 - [ ] Web dashboard (Next.js UI)
