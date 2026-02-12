@@ -6,7 +6,7 @@ import Database from 'better-sqlite3';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Job, JobRun } from '../types/index.js';
+import type { Job, JobRun, Webhook, WebhookLog } from '../types/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -285,6 +285,167 @@ export class JobDatabase {
 
   private generateId(): string {
     return `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+  }
+
+  // Webhook operations
+  createWebhook(webhook: Omit<Webhook, 'id' | 'createdAt' | 'triggerCount'>): Webhook {
+    const id = this.generateId();
+    const now = Date.now();
+
+    const newWebhook: Webhook = {
+      id,
+      ...webhook,
+      enabled: webhook.enabled ?? true,
+      createdAt: now,
+      triggerCount: 0,
+    };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO webhooks (
+        id, job_id, name, url_path, secret, enabled, created_at, last_triggered_at, trigger_count
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      newWebhook.id,
+      newWebhook.jobId,
+      newWebhook.name,
+      newWebhook.urlPath,
+      newWebhook.secret || null,
+      newWebhook.enabled ? 1 : 0,
+      newWebhook.createdAt,
+      newWebhook.lastTriggeredAt || null,
+      newWebhook.triggerCount
+    );
+
+    return newWebhook;
+  }
+
+  getWebhook(id: string): Webhook | undefined {
+    const stmt = this.db.prepare('SELECT * FROM webhooks WHERE id = ?');
+    const row = stmt.get(id) as any;
+    return row ? this.mapRowToWebhook(row) : undefined;
+  }
+
+  getWebhookByPath(urlPath: string): Webhook | undefined {
+    const stmt = this.db.prepare('SELECT * FROM webhooks WHERE url_path = ?');
+    const row = stmt.get(urlPath) as any;
+    return row ? this.mapRowToWebhook(row) : undefined;
+  }
+
+  getAllWebhooks(): Webhook[] {
+    const stmt = this.db.prepare('SELECT * FROM webhooks ORDER BY created_at DESC');
+    const rows = stmt.all() as any[];
+    return rows.map(row => this.mapRowToWebhook(row));
+  }
+
+  getWebhooksByJob(jobId: string): Webhook[] {
+    const stmt = this.db.prepare('SELECT * FROM webhooks WHERE job_id = ?');
+    const rows = stmt.all(jobId) as any[];
+    return rows.map(row => this.mapRowToWebhook(row));
+  }
+
+  updateWebhook(id: string, updates: Partial<Webhook>): boolean {
+    const fields: string[] = [];
+    const values: any[] = [];
+
+    if (updates.name !== undefined) {
+      fields.push('name = ?');
+      values.push(updates.name);
+    }
+    if (updates.secret !== undefined) {
+      fields.push('secret = ?');
+      values.push(updates.secret);
+    }
+    if (updates.enabled !== undefined) {
+      fields.push('enabled = ?');
+      values.push(updates.enabled ? 1 : 0);
+    }
+    if (updates.lastTriggeredAt !== undefined) {
+      fields.push('last_triggered_at = ?');
+      values.push(updates.lastTriggeredAt);
+    }
+    if (updates.triggerCount !== undefined) {
+      fields.push('trigger_count = ?');
+      values.push(updates.triggerCount);
+    }
+
+    if (fields.length === 0) return false;
+
+    values.push(id);
+
+    const stmt = this.db.prepare(`
+      UPDATE webhooks SET ${fields.join(', ')} WHERE id = ?
+    `);
+
+    const result = stmt.run(...values);
+    return result.changes > 0;
+  }
+
+  deleteWebhook(id: string): boolean {
+    const stmt = this.db.prepare('DELETE FROM webhooks WHERE id = ?');
+    const result = stmt.run(id);
+    return result.changes > 0;
+  }
+
+  // Webhook log operations
+  createWebhookLog(log: Omit<WebhookLog, 'id'>): WebhookLog {
+    const id = this.generateId();
+    const newLog: WebhookLog = { id, ...log };
+
+    const stmt = this.db.prepare(`
+      INSERT INTO webhook_logs (id, webhook_id, payload, headers, status, error, triggered_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      newLog.id,
+      newLog.webhookId,
+      newLog.payload || null,
+      newLog.headers || null,
+      newLog.status,
+      newLog.error || null,
+      newLog.triggeredAt
+    );
+
+    return newLog;
+  }
+
+  getWebhookLogs(webhookId: string, limit = 50): WebhookLog[] {
+    const stmt = this.db.prepare(`
+      SELECT * FROM webhook_logs
+      WHERE webhook_id = ?
+      ORDER BY triggered_at DESC
+      LIMIT ?
+    `);
+    const rows = stmt.all(webhookId, limit) as any[];
+    return rows.map(row => this.mapRowToWebhookLog(row));
+  }
+
+  private mapRowToWebhook(row: any): Webhook {
+    return {
+      id: row.id,
+      jobId: row.job_id,
+      name: row.name,
+      urlPath: row.url_path,
+      secret: row.secret || undefined,
+      enabled: Boolean(row.enabled),
+      createdAt: row.created_at,
+      lastTriggeredAt: row.last_triggered_at || undefined,
+      triggerCount: row.trigger_count,
+    };
+  }
+
+  private mapRowToWebhookLog(row: any): WebhookLog {
+    return {
+      id: row.id,
+      webhookId: row.webhook_id,
+      payload: row.payload || undefined,
+      headers: row.headers || undefined,
+      status: row.status,
+      error: row.error || undefined,
+      triggeredAt: row.triggered_at,
+    };
   }
 
   close(): void {

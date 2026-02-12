@@ -10,6 +10,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync, mkdirSync } from 'node:fs';
 import { SchedulerEngine } from './scheduler/engine.js';
+import { WebhookServer } from './webhook/server.js';
 import type { SchedulerConfig } from './types/index.js';
 import {
   validateCronExpression,
@@ -73,26 +74,35 @@ program
 // Start daemon
 program
   .command('daemon')
-  .description('Start the ClawPulse scheduler daemon')
-  .action(async () => {
+  .description('Start the ClawPulse scheduler daemon with webhook server')
+  .option('--port <port>', 'Webhook server port', '8080')
+  .option('--host <host>', 'Webhook server host', 'localhost')
+  .action(async (options) => {
     try {
       const engine = getScheduler();
       await engine.start();
 
-      // Handle graceful shutdown
-      process.on('SIGINT', async () => {
-        console.log('\n🛑 Shutting down...');
-        await engine.stop();
-        process.exit(0);
+      // Start webhook server
+      const webhookServer = new WebhookServer({
+        port: parseInt(options.port, 10),
+        host: options.host,
+        database: engine.db,
+        scheduler: engine,
       });
+      await webhookServer.start();
 
-      process.on('SIGTERM', async () => {
+      // Handle graceful shutdown
+      const shutdown = async () => {
         console.log('\n🛑 Shutting down...');
+        await webhookServer.stop();
         await engine.stop();
         process.exit(0);
-      });
+      };
+
+      process.on('SIGINT', shutdown);
+      process.on('SIGTERM', shutdown);
     } catch (error) {
-      console.error(chalk.red('❌ Failed to start scheduler:'), error);
+      console.error(chalk.red('❌ Failed to start daemon:'), error);
       process.exit(1);
     }
   });
@@ -594,6 +604,247 @@ program
       process.exit(0);
     } catch (error) {
       console.error(chalk.red('❌ Failed to get logs:'), error);
+      process.exit(1);
+    }
+  });
+
+// Webhook commands
+const webhook = program.command('webhook').description('Manage webhooks');
+
+webhook
+  .command('create <job-id>')
+  .description('Create a webhook for a job')
+  .requiredOption('--name <name>', 'Webhook name')
+  .option('--secret <secret>', 'Secret for signature validation (optional)')
+  .action((jobId, options) => {
+    try {
+      const jobIdValidation = validateJobId(jobId);
+      if (!jobIdValidation.valid) {
+        console.error(chalk.red(`❌ ${jobIdValidation.error}`));
+        process.exit(1);
+      }
+
+      const engine = getScheduler();
+
+      // Check if job exists
+      const job = engine.getJob(jobId);
+      if (!job) {
+        console.error(chalk.red(`❌ Job not found: ${jobId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      // Generate unique URL path
+      const urlPath = `${jobId}-${Date.now().toString(36)}`;
+
+      const webhook = engine.createWebhook({
+        jobId,
+        name: options.name,
+        urlPath,
+        secret: options.secret,
+        enabled: true,
+      });
+
+      console.log(chalk.green('✅ Webhook created successfully\n'));
+      console.log(chalk.bold('Webhook Details:'));
+      console.log(chalk.gray(`  ID:       ${webhook.id}`));
+      console.log(chalk.gray(`  Name:     ${webhook.name}`));
+      console.log(chalk.gray(`  Job:      ${job.name} (${jobId})`));
+      console.log(chalk.gray(`  URL Path: ${webhook.urlPath}`));
+      if (webhook.secret) {
+        console.log(chalk.gray(`  Secret:   ${webhook.secret}`));
+      }
+      console.log();
+      console.log(chalk.yellow('📡 Webhook URL:'));
+      console.log(chalk.cyan(`  http://localhost:8080/webhook/${webhook.urlPath}`));
+      console.log();
+      console.log(chalk.gray('Use this URL to trigger the job via HTTP POST'));
+      if (webhook.secret) {
+        console.log(chalk.gray('Include X-Webhook-Signature header with sha256 HMAC'));
+      }
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to create webhook:'), error);
+      process.exit(1);
+    }
+  });
+
+webhook
+  .command('list')
+  .description('List all webhooks')
+  .action(() => {
+    try {
+      const engine = getScheduler();
+      const webhooks = engine.getAllWebhooks();
+
+      if (webhooks.length === 0) {
+        console.log(chalk.yellow('No webhooks configured'));
+        engine.close();
+        process.exit(0);
+      }
+
+      console.log(chalk.blue(`\n📡 Webhooks (${webhooks.length})\n`));
+
+      for (const webhook of webhooks) {
+        const job = engine.getJob(webhook.jobId);
+        const statusIcon = webhook.enabled ? chalk.green('●') : chalk.gray('○');
+        const lastTriggered = webhook.lastTriggeredAt
+          ? new Date(webhook.lastTriggeredAt).toLocaleString()
+          : 'Never';
+
+        console.log(`${statusIcon} ${chalk.bold(webhook.name)}`);
+        console.log(chalk.gray(`  ID:          ${webhook.id}`));
+        console.log(chalk.gray(`  Job:         ${job?.name || 'Unknown'} (${webhook.jobId})`));
+        console.log(chalk.gray(`  URL:         /webhook/${webhook.urlPath}`));
+        console.log(chalk.gray(`  Triggers:    ${webhook.triggerCount}`));
+        console.log(chalk.gray(`  Last:        ${lastTriggered}`));
+        console.log(chalk.gray(`  Has Secret:  ${webhook.secret ? 'Yes' : 'No'}`));
+        console.log();
+      }
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to list webhooks:'), error);
+      process.exit(1);
+    }
+  });
+
+webhook
+  .command('remove <webhook-id>')
+  .description('Remove a webhook')
+  .action((webhookId) => {
+    try {
+      const engine = getScheduler();
+
+      const webhook = engine.getWebhook(webhookId);
+      if (!webhook) {
+        console.error(chalk.red(`❌ Webhook not found: ${webhookId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      const deleted = engine.deleteWebhook(webhookId);
+      if (deleted) {
+        console.log(chalk.green(`✅ Webhook removed: ${webhook.name}`));
+      } else {
+        console.error(chalk.red(`❌ Failed to remove webhook`));
+        process.exit(1);
+      }
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to remove webhook:'), error);
+      process.exit(1);
+    }
+  });
+
+webhook
+  .command('logs <webhook-id>')
+  .description('View webhook request logs')
+  .option('--limit <n>', 'Number of logs to show', '20')
+  .action((webhookId, options) => {
+    try {
+      const limit = parseInt(options.limit, 10);
+
+      const engine = getScheduler();
+
+      const webhook = engine.getWebhook(webhookId);
+      if (!webhook) {
+        console.error(chalk.red(`❌ Webhook not found: ${webhookId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      const logs = engine.getWebhookLogs(webhookId, limit);
+
+      console.log(chalk.blue(`\n📜 Webhook Logs: ${webhook.name}\n`));
+
+      if (logs.length === 0) {
+        console.log(chalk.yellow('No logs yet'));
+        engine.close();
+        process.exit(0);
+      }
+
+      for (const log of logs) {
+        const status = log.status === 'success'
+          ? chalk.green('✓ success')
+          : chalk.red('✗ failed');
+
+        const date = new Date(log.triggeredAt);
+
+        console.log(`${status}  ${chalk.gray(date.toLocaleString())}`);
+
+        if (log.error) {
+          console.log(chalk.red(`   Error: ${log.error}`));
+        }
+
+        if (log.payload) {
+          try {
+            const payload = JSON.parse(log.payload);
+            console.log(chalk.gray(`   Payload: ${JSON.stringify(payload).substring(0, 100)}...`));
+          } catch {
+            // Ignore parse errors
+          }
+        }
+        console.log();
+      }
+
+      console.log(chalk.gray(`Showing ${logs.length} logs`));
+      console.log();
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to get logs:'), error);
+      process.exit(1);
+    }
+  });
+
+webhook
+  .command('test <webhook-id>')
+  .description('Test a webhook with a sample payload')
+  .option('--payload <json>', 'JSON payload', '{}')
+  .action((webhookId, options) => {
+    try {
+      const engine = getScheduler();
+
+      const webhook = engine.getWebhook(webhookId);
+      if (!webhook) {
+        console.error(chalk.red(`❌ Webhook not found: ${webhookId}`));
+        engine.close();
+        process.exit(1);
+      }
+
+      let payload;
+      try {
+        payload = JSON.parse(options.payload);
+      } catch {
+        console.error(chalk.red('❌ Invalid JSON payload'));
+        process.exit(1);
+      }
+
+      console.log(chalk.blue('🧪 Testing webhook...\n'));
+      console.log(chalk.gray(`Webhook:  ${webhook.name}`));
+      console.log(chalk.gray(`URL:      /webhook/${webhook.urlPath}`));
+      console.log(chalk.gray(`Payload:  ${JSON.stringify(payload)}`));
+      console.log();
+      console.log(chalk.yellow('To test via curl:'));
+      console.log(chalk.cyan(`  curl -X POST http://localhost:8080/webhook/${webhook.urlPath} \\`));
+      console.log(chalk.cyan(`    -H "Content-Type: application/json" \\`));
+      if (webhook.secret) {
+        console.log(chalk.cyan(`    -H "X-Webhook-Signature: sha256=<signature>" \\`));
+      }
+      console.log(chalk.cyan(`    -d '${JSON.stringify(payload)}'`));
+      console.log();
+
+      engine.close();
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Failed to test webhook:'), error);
       process.exit(1);
     }
   });
