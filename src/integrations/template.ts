@@ -13,7 +13,16 @@ export class TemplateEngine {
   static replace(template: string, data: Record<string, any>): string {
     // Replace ${variable} and ${object.property} patterns
     return template.replace(/\$\{([^}]+)\}/g, (match, path) => {
-      const value = this.getNestedValue(data, path.trim());
+      const trimmedPath = path.trim();
+
+      // First check if the exact key exists in the flat structure (e.g., 'user.login')
+      if (trimmedPath in data) {
+        const value = data[trimmedPath];
+        return value !== undefined && value !== null ? String(value) : match;
+      }
+
+      // Otherwise try nested access for actual nested objects
+      const value = this.getNestedValue(data, trimmedPath);
       return value !== undefined && value !== null ? String(value) : match;
     });
   }
@@ -62,6 +71,8 @@ export class TemplateEngine {
       'pr.number': eventData.pullRequest?.number, // Shorthand
       'pr.title': eventData.pullRequest?.title, // Shorthand
       'pr.url': eventData.pullRequest?.url, // Shorthand
+      'pr.merged': eventData.pullRequest?.merged, // Shorthand
+      'pr.state': eventData.pullRequest?.state, // Shorthand
 
       // Release
       'release.tag_name': eventData.release?.tagName,
