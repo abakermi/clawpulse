@@ -71,3 +71,22 @@ CREATE INDEX IF NOT EXISTS idx_webhooks_job_id ON webhooks(job_id);
 CREATE INDEX IF NOT EXISTS idx_webhooks_enabled ON webhooks(enabled);
 CREATE INDEX IF NOT EXISTS idx_webhook_logs_webhook_id ON webhook_logs(webhook_id);
 CREATE INDEX IF NOT EXISTS idx_webhook_logs_triggered_at ON webhook_logs(triggered_at);
+
+-- GitHub subscriptions table
+CREATE TABLE IF NOT EXISTS github_subscriptions (
+  id TEXT PRIMARY KEY,
+  job_id TEXT NOT NULL,
+  repo_full_name TEXT NOT NULL,
+  events TEXT NOT NULL,
+  webhook_id TEXT,
+  enabled INTEGER DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  last_triggered_at INTEGER,
+  trigger_count INTEGER DEFAULT 0,
+  FOREIGN KEY (job_id) REFERENCES jobs(id) ON DELETE CASCADE
+);
+
+-- GitHub subscription indexes
+CREATE INDEX IF NOT EXISTS idx_github_subs_job_id ON github_subscriptions(job_id);
+CREATE INDEX IF NOT EXISTS idx_github_subs_repo ON github_subscriptions(repo_full_name);
+CREATE INDEX IF NOT EXISTS idx_github_subs_enabled ON github_subscriptions(enabled);
